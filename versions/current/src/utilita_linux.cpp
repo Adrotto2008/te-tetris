@@ -14,7 +14,22 @@ int timer_caduta;
 int timer_caduta_origine = 300;
 int timer_scambio = 15000;
 ordered_json config;
-termios term_originale;
+termios term_originale{};
+static bool term_salvato = false;
+static bool cleanup_registrato = false;
+
+static void ripristina_terminale_atexit() {
+    if (term_salvato) {
+        tcsetattr(STDIN_FILENO, TCSANOW, &term_originale);
+    }
+    const char* seq = "\033[?25h\033[0m";
+    (void)!write(STDOUT_FILENO, seq, 10);
+}
+
+static void gestisci_segnale(int sig) {
+    ripristina_terminale_atexit();
+    _exit(128 + sig);
+}
 
 
 // ---------------- DTO ----------------
@@ -144,7 +159,6 @@ string apri_config() {
     carica_due_tasti(config, "caduta_veloce", CADUTA_VELOCE[0], CADUTA_VELOCE[1]);
     carica_due_tasti(config, "caduta_istantanea", CADUTA_ISTANTANEA[0], CADUTA_ISTANTANEA[1]);
     carica_due_tasti(config, "cambio", CAMBIO[0], CAMBIO[1]);
-    carica_due_tasti(config, "cambio", CAMBIO[0], CAMBIO[1]);
 
     BLOCCO_SINISTRA = config.at("blocco_sinistra").get<string>();
     BLOCCO_DESTRA = config.at("blocco_destra").get<string>();
@@ -156,22 +170,29 @@ string apri_config() {
 
     std::string nome = config["nome"];
     file.close();
+    disabilita_echo();
+    setlocale(LC_ALL, "");
     return nome;
 }
 
 string inizializza_config() {
     string nome;
 
+    ripristina_echo();
+    mostra_cursore();
     scritta(10, "hey player, come ti chiami?");
+    ripristina_echo();
     getline(cin, nome);
+    nascondi_cursore();
     
+    if(nome == "")
+        nome = "player";
+
     salva_config(nome);
 
     disabilita_echo();
     setlocale(LC_ALL, "");
 
-    if(nome == "")
-        nome = "player";
     return nome;
 }
 
@@ -215,29 +236,49 @@ void carica_due_tasti(const ordered_json& cfg, const char* chiave, char& a, char
 // ---------------- Console ----------------
 
 void cmd_type(){
-    return;
+    setvbuf(stdout, nullptr, _IONBF, 0);
 }
 
 void disabilita_echo() {
-    tcgetattr(STDIN_FILENO, &term_originale); // salva lo stato originale
+    if (!isatty(STDIN_FILENO)) return;
+    if (!term_salvato) {
+        if (tcgetattr(STDIN_FILENO, &term_originale) == 0) {
+            term_salvato = true;
+        }
+    }
+    if (!cleanup_registrato) {
+        atexit(ripristina_terminale_atexit);
+        std::signal(SIGINT, gestisci_segnale);
+        std::signal(SIGTERM, gestisci_segnale);
+        cleanup_registrato = true;
+    }
     termios nuovo = term_originale;
     nuovo.c_lflag &= ~(ICANON | ECHO); // disabilita canonica e echo
+    nuovo.c_cc[VMIN] = 1;
+    nuovo.c_cc[VTIME] = 0;
     tcsetattr(STDIN_FILENO, TCSANOW, &nuovo);
 }
 
 void ripristina_echo() {
-    termios t;
-    tcgetattr(STDIN_FILENO, &t);
-    t.c_lflag |= (ICANON | ECHO);
-    tcsetattr(STDIN_FILENO, TCSANOW, &t);
+    if (!isatty(STDIN_FILENO)) return;
+    if (term_salvato) {
+        tcsetattr(STDIN_FILENO, TCSANOW, &term_originale);
+    } else {
+        termios t;
+        if (tcgetattr(STDIN_FILENO, &t) == 0) {
+            t.c_lflag |= (ICANON | ECHO);
+            tcsetattr(STDIN_FILENO, TCSANOW, &t);
+        }
+    }
 }
 
 void scritta(int dormi, const std::string& testo) {
     for (char c : testo) {
         cout << c << flush;
-        disabilita_echo();
-        std::this_thread::sleep_for(std::chrono::milliseconds(dormi));
-        if (kbhit()) { _getch(); dormi = 0; }//getch
+        if (dormi > 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(dormi));
+            if (kbhit()) { _getch(); dormi = 0; }
+        }
     }
 }
 
@@ -248,15 +289,41 @@ void cursore_alto(COORD* c, short d) { c->Y -= d; posizione_cursore(*c); }
 void cursore_basso(COORD* c, short d) { c->Y += d; posizione_cursore(*c); }
 void cursore_sinistra(COORD* c, short d) { c->X -= d; posizione_cursore(*c); }
 void cursore_destra(COORD* c, short d) { c->X += d; posizione_cursore(*c); }
-COORD posizione_attuale() { 
+COORD posizione_attuale() {
+    COORD posizione{0, 0};
+    if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) {
+        return posizione;
+    }
 
-    COORD posizione;
+    termios oldt{};
+    if (tcgetattr(STDIN_FILENO, &oldt) != 0) {
+        return posizione;
+    }
+    termios raw = oldt;
+    raw.c_lflag &= ~(ICANON | ECHO);
+    tcsetattr(STDIN_FILENO, TCSANOW, &raw);
 
-//    posizione.X = ;
-//    posizione.Y = ;
+    const char* query = "\033[6n";
+    if (write(STDOUT_FILENO, query, 4) == 4) {
+        std::string resp;
+        char ch = 0;
+        for (int i = 0; i < 32; ++i) {
+            struct pollfd pfd{STDIN_FILENO, POLLIN, 0};
+            if (poll(&pfd, 1, 50) <= 0) break;
+            if (read(STDIN_FILENO, &ch, 1) != 1) break;
+            resp.push_back(ch);
+            if (ch == 'R') break;
+        }
+        int row = 0, col = 0;
+        size_t pos = resp.find("\033[");
+        if (pos != std::string::npos && sscanf(resp.c_str() + pos, "\033[%d;%dR", &row, &col) == 2) {
+            posizione.Y = static_cast<short>(row - 1);
+            posizione.X = static_cast<short>(col - 1);
+        }
+    }
 
-    return posizione; 
-
+    tcsetattr(STDIN_FILENO, TCSANOW, &oldt);
+    return posizione;
 }
 void nascondi_cursore() { cout << "\033[?25l" << flush; }
 void mostra_cursore()   { cout << "\033[?25h" << flush; }
@@ -265,36 +332,26 @@ void cmd_grande() { /* non esiste su Linux → no-op */ }
 // ---------------- Input ----------------
 
 int _getch() {
-    termios oldt, newt;
+    if (!isatty(STDIN_FILENO)) {
+        unsigned char ch = 0;
+        return (read(STDIN_FILENO, &ch, 1) == 1) ? static_cast<int>(ch) : EOF;
+    }
+    termios oldt{};
     tcgetattr(STDIN_FILENO, &oldt);
-    newt = oldt;
+    termios newt = oldt;
     newt.c_lflag &= ~(ICANON | ECHO);
+    newt.c_cc[VMIN] = 1;
+    newt.c_cc[VTIME] = 0;
     tcsetattr(STDIN_FILENO, TCSANOW, &newt);
-    int ch = getchar();
+    unsigned char ch = 0;
+    ssize_t n = read(STDIN_FILENO, &ch, 1);
     tcsetattr(STDIN_FILENO, TCSANOW, &oldt);
-    return ch;
+    return (n == 1) ? static_cast<int>(ch) : EOF;
 }
 
 bool kbhit() {
-    termios oldt, newt;
-    tcgetattr(STDIN_FILENO, &oldt);
-    newt = oldt;
-    newt.c_lflag &= ~(ICANON | ECHO);
-    tcsetattr(STDIN_FILENO, TCSANOW, &newt);
-
-    int oldf = fcntl(STDIN_FILENO, F_GETFL);
-    fcntl(STDIN_FILENO, F_SETFL, oldf | O_NONBLOCK);
-
-    int ch = getchar();
-
-    tcsetattr(STDIN_FILENO, TCSANOW, &oldt);
-    fcntl(STDIN_FILENO, F_SETFL, oldf);
-
-    if (ch != EOF) {
-        ungetc(ch, stdin);
-        return true;
-    }
-    return false;
+    struct pollfd pfd{STDIN_FILENO, POLLIN, 0};
+    return poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN);
 }
 
 // ---- Utilità ----

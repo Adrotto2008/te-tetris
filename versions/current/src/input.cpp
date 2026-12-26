@@ -458,20 +458,37 @@ void Input::scan(){
 
             if (input == 27){
 
-                if (kbhit()){
+                // Attendi brevemente eventuali byte di una sequenza di escape (es. frecce)
+                bool ha_seq = false;
+                for (int tentativo = 0; tentativo < 15; ++tentativo){
+                    if (kbhit()){
+                        ha_seq = true;
+                        break;
+                    }
+                    struct pollfd pfd{STDIN_FILENO, POLLIN, 0};
+                    if (poll(&pfd, 1, 1) > 0){
+                        ha_seq = true;
+                        break;
+                    }
+                }
 
-                    char input_2 = _getch();
-                    char input_3 = _getch();
+                if (ha_seq){
+                    char input_2 = static_cast<char>(_getch());
 
-                    if (input_2 == '['){
-
-                        switch (input_3){
-
-                            case 'A': input = 72; break;
-                            case 'B': input = 80; break;
-                            case 'C': input = 77; break;
-                            case 'D': input = 75; break;
-
+                    if (input_2 == '[' || input_2 == 'O'){
+                        bool ha_terzo = kbhit();
+                        if (!ha_terzo){
+                            struct pollfd pfd{STDIN_FILENO, POLLIN, 0};
+                            ha_terzo = (poll(&pfd, 1, 10) > 0);
+                        }
+                        if (ha_terzo){
+                            char input_3 = static_cast<char>(_getch());
+                            switch (input_3){
+                                case 'A': input = 72; break;
+                                case 'B': input = 80; break;
+                                case 'C': input = 77; break;
+                                case 'D': input = 75; break;
+                            }
                         }
                     }
                 }

@@ -7,11 +7,11 @@
 class Controller {
 
 private:
-    int fd;
-    js_event e;
+    int fd = -1;
+    js_event e{};
 
-    bool buttons[32];
-    int axes[32];
+    bool buttons[32] = {false};
+    int axes[32] = {0};
 
 public:
 

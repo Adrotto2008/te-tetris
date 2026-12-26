@@ -32,11 +32,12 @@ void Controller::update(){
 
     while(read(fd, &e, sizeof(e)) > 0){
 
-        if(e.type == JS_EVENT_BUTTON){
-            buttons[e.number] = e.value;
+        unsigned char type = e.type & ~JS_EVENT_INIT;
+        if(type == JS_EVENT_BUTTON && e.number < 32){
+            buttons[e.number] = (e.value != 0);
         }
 
-        if(e.type == JS_EVENT_AXIS){
+        if(type == JS_EVENT_AXIS && e.number < 32){
             axes[e.number] = e.value;
         }
 
@@ -44,10 +45,12 @@ void Controller::update(){
 }
 
 bool Controller::buttonPressed(int id){
+    if(id < 0 || id >= 32) return false;
     return buttons[id];
 }
 
 int Controller::axisValue(int id){
+    if(id < 0 || id >= 32) return 0;
     return axes[id];
 }
 

@@ -126,6 +126,8 @@ int main(void){
 
 
             }
+
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
         
         }while(!uscita_menu);
 
@@ -135,6 +137,8 @@ int main(void){
 
     audio.fermaMusica();
     posizione_cursore(coord_fine);
+    mostra_cursore();
+    printf(RESET);
     ripristina_echo();
     return 0;
 

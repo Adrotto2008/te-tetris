@@ -31,6 +31,9 @@
 #include <termios.h>
 #include <fcntl.h>
 #include <sys/ioctl.h>
+#include <poll.h>
+#include <csignal>
+#include <cstdio>
 
 using json = nlohmann::json;
 using ordered_json = nlohmann::ordered_json;
